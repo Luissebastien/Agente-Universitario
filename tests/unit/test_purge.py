@@ -4,6 +4,8 @@ These tests are mostly about what it must NOT do: run while the scheduler is
 writing, delete without being asked twice, delete without a recoverable copy,
 or take settings and operational history down with the academic data.
 """
+import contextlib
+import io
 import sqlite3
 import tempfile
 import unittest
@@ -147,15 +149,35 @@ class PurgeCommandTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_without_yes_it_reports_and_deletes_nothing(self) -> None:
-        self.assertEqual(run_purge(self.config, confirmed=False), EXIT_OK)
+    def purge(self, *, confirmed: bool) -> tuple[int, str]:
+        """Run the command and keep what it printed out of the test output.
 
+        This is the only command here that reports to the terminal, and an
+        unittest run is read by deploy/update.sh, which shows the tail of the
+        log to confirm the suite passed. Letting these prints through put them
+        after unittest's own summary - stdout is block-buffered to a file and
+        flushes at exit, while the summary goes to unbuffered stderr - so the
+        deploy stopped showing whether the tests had passed.
+        """
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_purge(self.config, confirmed=confirmed)
+        return code, out.getvalue() + err.getvalue()
+
+    def test_without_yes_it_reports_and_deletes_nothing(self) -> None:
+        code, output = self.purge(confirmed=False)
+
+        self.assertEqual(code, EXIT_OK)
+        self.assertIn("Nothing was deleted", output)
+        self.assertIn("1 row(s)", output)          # the seeded course
         self.assertEqual(self.courses(), 1)
         self.assertEqual(list(self.storage.iterdir()), [self.storage / "abc"])
 
     def test_with_yes_it_deletes(self) -> None:
-        self.assertEqual(run_purge(self.config, confirmed=True), EXIT_OK)
+        code, output = self.purge(confirmed=True)
 
+        self.assertEqual(code, EXIT_OK)
+        self.assertIn("Backup written", output)
         self.assertEqual(self.courses(), 0)
 
     def test_it_refuses_to_delete_while_a_scheduler_is_running(self) -> None:
@@ -163,11 +185,12 @@ class PurgeCommandTests(unittest.TestCase):
         lock = SingleInstanceLock(self.config.lock_path)
         self.assertTrue(lock.try_acquire())
         try:
-            result = run_purge(self.config, confirmed=True)
+            result, output = self.purge(confirmed=True)
         finally:
             lock.release()
 
         self.assertEqual(result, EXIT_UNAVAILABLE)
+        self.assertIn("Stop it first", output)
         self.assertEqual(self.courses(), 1)  # untouched
 
     def test_it_still_reports_while_a_scheduler_is_running(self) -> None:
@@ -178,17 +201,21 @@ class PurgeCommandTests(unittest.TestCase):
         lock = SingleInstanceLock(self.config.lock_path)
         self.assertTrue(lock.try_acquire())
         try:
-            result = run_purge(self.config, confirmed=False)
+            result, output = self.purge(confirmed=False)
         finally:
             lock.release()
 
         self.assertEqual(result, EXIT_OK)
+        self.assertIn("scheduler is running", output)   # counts may shift
         self.assertEqual(self.courses(), 1)
 
     def test_it_refuses_when_there_is_no_database(self) -> None:
         self.config.database_path.unlink()
 
-        self.assertEqual(run_purge(self.config, confirmed=True), EXIT_UNAVAILABLE)
+        code, output = self.purge(confirmed=True)
+
+        self.assertEqual(code, EXIT_UNAVAILABLE)
+        self.assertIn("No database to purge", output)
 
 
 if __name__ == "__main__":

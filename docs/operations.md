@@ -313,6 +313,15 @@ el contenido académico va a Telegram, no al log del sistema.
 
 ### Qué recordatorios se envían
 
+**Verificado en producción el 2026-10-18**: una misma tarea recorrió las
+cuatro bandas y llegaron los cuatro mensajes a Telegram, uno por regla y
+ninguno repetido en las ejecuciones horarias intermedias.
+
+Era la única parte del sistema que no podía probarse de otro modo. En
+particular confirma el aviso de **1 hora**, que es el que el diseño protege
+fijando el ciclo en una hora: con un ciclo más largo esa banda caería entre
+dos ejecuciones y el aviso no llegaría nunca, en silencio (DEC-071).
+
 Cada tarea pendiente genera **hasta cuatro avisos**, uno por cada regla de
 `/etc/agente-u/scheduler.toml`:
 
