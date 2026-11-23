@@ -8,7 +8,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from extraction.ocr import OcrEngine, deskew, extract_ooxml_slide_text, ocr_embedded_images
+from extraction.ocr import (
+    OcrEngine,
+    assert_zip_within_limits,
+    deskew,
+    extract_ooxml_slide_text,
+    ocr_embedded_images,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +34,16 @@ MAX_RENDER_PIXELS = 50_000_000
 # from "stuck". There is deliberately no page or time cap: a scanned book is
 # legitimate material and must be allowed to finish.
 OCR_PROGRESS_EVERY_PAGES = 25
+
+# SEC-001: ceiling on the text one document may contribute to the database.
+# The zip guard bounds what is decompressed, but a legitimately huge document
+# (or a .xls, which is OLE2 and so has no zip central directory to inspect)
+# can still produce more text than is useful to store, and extracted_text had
+# no bound at all - a 90 KB file produced 15.7 M characters. 2 M characters is
+# roughly a 600-page book, well past any real course resource; beyond it the
+# text is truncated and the fact is recorded in the metadata, so the document
+# still counts as extracted rather than failing (DEC-048 prefers degrading).
+MAX_EXTRACTED_TEXT_CHARS = 2_000_000
 
 
 def _never_stop() -> bool:
@@ -361,6 +377,7 @@ class DocxExtractor(Extractor):
     def extract(self, data: bytes) -> ExtractionResult:
         import docx
 
+        assert_zip_within_limits(data, what="docx")
         document = docx.Document(io.BytesIO(data))
         parts = [p.text for p in document.paragraphs]
         for table in document.tables:
@@ -412,6 +429,7 @@ class PptxExtractor(Extractor):
         )
 
     def extract(self, data: bytes) -> ExtractionResult:
+        assert_zip_within_limits(data, what="pptx")
         text, n_slides = extract_ooxml_slide_text(data)
         metadata = {"method": "manual_ooxml", "slides": n_slides}
 
@@ -444,6 +462,7 @@ class XlsxExtractor(Extractor):
     def extract(self, data: bytes) -> ExtractionResult:
         import openpyxl
 
+        assert_zip_within_limits(data, what="xlsx")
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
         lines = []
         n_cells = 0
@@ -508,6 +527,7 @@ class OdtExtractor(Extractor):
         from odf import text as odf_text
         from odf.opendocument import load as odf_load
 
+        assert_zip_within_limits(data, what="odt")
         doc = odf_load(io.BytesIO(data))
         paragraphs = doc.getElementsByType(odf_text.P)
         parts = [odf_teletype.extractText(p) for p in paragraphs]
@@ -532,6 +552,7 @@ class OdsExtractor(Extractor):
         from odf import text as odf_text
         from odf.opendocument import load as odf_load
 
+        assert_zip_within_limits(data, what="ods")
         doc = odf_load(io.BytesIO(data))
         tables = doc.getElementsByType(odf_table.Table)
         lines = []

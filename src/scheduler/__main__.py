@@ -18,7 +18,14 @@ from scheduler.app import (
     run_manual,
     run_purge,
 )
-from scheduler.config import ALL_JOBS, DEFAULT_CONFIG_PATH, ConfigError, load_config
+from scheduler.config import (
+    ALL_JOBS,
+    DEFAULT_CONFIG_PATH,
+    PIPELINE,
+    ConfigError,
+    load_config,
+)
+from scheduler.preflight import validate_environment
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -46,6 +53,25 @@ def main(argv: list[str] | None = None) -> int:
         # Deliberately before configure_logging: a purge prints a report,
         # it does not belong in the scheduler's operational log.
         return run_purge(config, confirmed=args.yes)
+
+    # SEC-005: the credentials are checked before anything runs, and only for
+    # the modes that actually use them - --status reads the local database and
+    # --purge deletes from it, so neither needs a token and neither should be
+    # blocked by one being wrong. Moodle is required for the pipeline jobs and
+    # for the daemon, which runs them; --job notifications needs only Telegram.
+    problems = validate_environment(
+        require_moodle=args.job is None or args.job in PIPELINE
+    )
+    if problems:
+        print("Credential check failed:", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        print(
+            "Nothing has run. Fix these in the environment (.env) and start again.",
+            file=sys.stderr,
+        )
+        return EXIT_UNAVAILABLE
+
     configure_logging(config)
     try:
         if args.job:

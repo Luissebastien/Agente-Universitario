@@ -10,7 +10,12 @@ from pathlib import Path
 
 from database import extraction_repository as extraction_repo
 from database import ingestion_repository as ingestion_repo
-from extraction.extractors import ExtractionInterrupted, Extractor, build_default_extractors
+from extraction.extractors import (
+    MAX_EXTRACTED_TEXT_CHARS,
+    ExtractionInterrupted,
+    Extractor,
+    build_default_extractors,
+)
 from extraction.models import ExtractedDocument
 from extraction.ocr import OcrEngine
 from ingestion.storage import Storage, StorageError
@@ -140,6 +145,26 @@ class Extraction:
                 extractor_version=extractor.version,
             )
 
+        # SEC-001: one bound for every extractor, applied where the text is
+        # about to be persisted rather than inside each extract() - a
+        # per-format cap would have to be repeated six times and would miss
+        # the next format added. Truncation is recorded in the metadata so a
+        # genuinely short document and a truncated one are never confused
+        # when the text is read back.
+        text = result.text
+        metadata = result.metadata
+        if len(text) > MAX_EXTRACTED_TEXT_CHARS:
+            logger.warning(
+                "Extraction of version %s produced %d characters, truncated to %d",
+                version.id, len(text), MAX_EXTRACTED_TEXT_CHARS,
+            )
+            metadata = {
+                **metadata,
+                "text_truncated": True,
+                "text_chars_original": len(text),
+            }
+            text = text[:MAX_EXTRACTED_TEXT_CHARS]
+
         doc = ExtractedDocument(
             id=None,
             resource_version_id=version.id,
@@ -148,8 +173,8 @@ class Extraction:
             extractor_version=extractor.version,
             status="done",
             error_reason=None,
-            extracted_text=result.text,
-            metadata=result.metadata,
+            extracted_text=text,
+            metadata=metadata,
             extracted_at=_now(),
         )
         return extraction_repo.insert_extracted_document(self._conn, doc)

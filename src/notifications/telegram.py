@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +32,16 @@ TELEGRAM_API_BASE = "https://api.telegram.org"
 _DEFAULT_TIMEOUT = 15.0
 # Telegram rejects a sendMessage text longer than 4096 characters.
 MAX_MESSAGE_CHARS = 4096
+
+# SEC-003: the shapes Telegram itself defines for these two values. A chat id
+# is a signed integer (negative for groups and channels) or an @public_name;
+# a bot token is "<numeric bot id>:<35-char secret>". Checked before the
+# provider is built because a typo in TELEGRAM_CHAT_ID is not a harmless
+# misconfiguration: the id identifies the recipient, so a wrong-but-valid one
+# delivers every course, assignment and deadline to a stranger's chat, and
+# Telegram answers 200 OK when it does. A wrong token only fails to send.
+_CHAT_ID_PATTERN = re.compile(r"\A(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})\Z")
+_BOT_TOKEN_PATTERN = re.compile(r"\A\d{5,20}:[A-Za-z0-9_-]{30,}\Z")
 # Enough of an error response to identify the cause, bounded so a broken or
 # hostile endpoint cannot push an arbitrary amount of text into the logs.
 _MAX_RESPONSE_BYTES = 4096
@@ -153,6 +164,22 @@ def telegram_provider_from_env(
             missing,
         )
         return None
+    # SEC-003. Malformed is treated exactly like half-configured: warn, fall
+    # back to the log channel, keep running. The value is never logged - only
+    # the name of the variable that holds it - because a chat id is personal
+    # data and a bot token is a credential.
+    for name, value, pattern in (
+        (chat_id_var, chat_id, _CHAT_ID_PATTERN),
+        (token_var, token, _BOT_TOKEN_PATTERN),
+    ):
+        if not pattern.match(value):
+            logger.warning(
+                "%s is not a well-formed Telegram value: falling back to the "
+                "log channel rather than sending academic data to an "
+                "unverified destination",
+                name,
+            )
+            return None
     return TelegramNotificationProvider(token, chat_id, **kwargs)
 
 

@@ -34,6 +34,14 @@ _MAX_RETRIES = 2
 _RETRY_BACKOFF_SECONDS = 1.0
 _TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
 
+# SEC-002: the only hostnames for which plain http is accepted. A local test
+# instance never leaves the machine, so there is no network for a token to
+# cross; any other host must use https, because the web service token travels
+# in the body of every single request (see call()) and over http it is
+# readable by anything between this process and Moodle - including the campus
+# network the student is most likely to be on.
+_LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
 # Moodle errorcodes observed (via login/token.php and webservice/rest/server.php
 # source) to mean "the credential itself is invalid", as opposed to a generic
 # API error (bad params, missing capability, etc.).
@@ -102,6 +110,21 @@ class MoodleClient:
         parsed = urllib.parse.urlsplit(base_url.rstrip("/"))
         if parsed.scheme not in ("http", "https"):
             raise ValueError(f"Unsupported base_url scheme: {parsed.scheme!r}")
+        hostname = (parsed.hostname or "").lower()
+        if not hostname:
+            raise ValueError(f"base_url has no hostname: {base_url!r}")
+        # SEC-002. Refused here, in the constructor, rather than per request:
+        # a client that would send the token in clear text must not come into
+        # existence at all, so there is no code path that can reach call()
+        # with an insecure connection.
+        if parsed.scheme == "http" and hostname not in _LOCAL_HOSTNAMES:
+            raise ValueError(
+                f"base_url must use https for {hostname!r}: the Moodle web service "
+                "token is sent in the body of every request, so over http it crosses "
+                "the network in clear text. Plain http is accepted only for "
+                + ", ".join(sorted(_LOCAL_HOSTNAMES))
+                + " (a local test instance)."
+            )
 
         self._scheme = parsed.scheme
         self._host = parsed.netloc

@@ -37,9 +37,28 @@ _SKEW_WORKING_PIXELS = 500
 # read from the zip's central directory, without decompressing anything.
 # (A .zip or .rar as course material is a different thing entirely and is
 # not a supported format at all - it is recorded as 'unsupported'.)
+#
+# SEC-001: these limits used to be applied only to the members this module
+# reads itself - embedded images under word/media| ppt/media, and the slide
+# XML. The document body (word/document.xml, xl/worksheets, content.xml) was
+# handed to docx/openpyxl/odfpy unguarded, so a 90 KB .docx whose body
+# expands to 30 MB was decompressed in full: 91 s of CPU and 15.7 M
+# characters of text, from a file that passed every size check upstream.
+# assert_zip_within_limits closes that path by validating the whole central
+# directory before any parser touches the bytes.
 MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024
 MAX_ZIP_TOTAL_BYTES = 200 * 1024 * 1024
 MAX_ZIP_COMPRESSION_RATIO = 100
+
+
+class ZipBombError(Exception):
+    """A zip member's declared size or compression ratio is outside the limits.
+
+    Raised before anything is decompressed, from the central directory alone,
+    and raised rather than skipping the member: a document we refuse to
+    expand must become an explicit failed extraction attempt (DEC-048), not a
+    silent partial success that looks like the document was simply short.
+    """
 
 
 class ImageTooLargeError(Exception):
@@ -62,6 +81,35 @@ def _unsafe_zip_member(info: zipfile.ZipInfo, running_total: int) -> str | None:
     if running_total + info.file_size > MAX_ZIP_TOTAL_BYTES:
         return f"would pass the {MAX_ZIP_TOTAL_BYTES}-byte total for one document"
     return None
+
+
+def assert_zip_within_limits(data: bytes, *, what: str) -> None:
+    """Check every member of a zip-container document before it is parsed.
+
+    Reads only the central directory, so the cost is independent of how much
+    the archive would expand to - which is the whole point: the decision not
+    to decompress has to be made without decompressing.
+
+    Called by each zip-based extractor at the top of extract(), so the
+    limits apply to the document body and not only to the members this
+    module reads itself. Not a zip at all (a .xls is OLE2, a truncated
+    upload is nothing) is left to the parser to report, because "this file
+    is not what it claims" is a different failure from "this file is a bomb".
+    """
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return
+
+    running_total = 0
+    with archive:
+        for info in archive.infolist():
+            reason = _unsafe_zip_member(info, running_total)
+            if reason is not None:
+                raise ZipBombError(
+                    f"{what}: refused to expand {info.filename!r} - {reason}"
+                )
+            running_total += info.file_size
 
 
 @dataclass

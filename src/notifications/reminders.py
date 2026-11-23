@@ -7,12 +7,33 @@ happen to be enabled.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 # Placeholders a template may use. Kept here, next to the renderer, because
 # this tuple is also what validates a configured template at load time.
 TEMPLATE_FIELDS = ("assignment", "course", "due", "due_date", "due_time", "remaining", "tz")
+
+# SEC-004: the longest any single substituted value may be. Two of these
+# fields - assignment and course - are text a teacher typed into Moodle, so
+# their length is not ours to assume. The message as a whole was already
+# bounded at 4096 characters (notifications.telegram.MAX_MESSAGE_CHARS), but
+# that bound applies to title and body together and cuts from the end, so one
+# 5000-character assignment name pushed the body out of the message entirely
+# and the student received a reminder with no deadline in it - the single
+# piece of information the reminder exists to deliver. Bounding each value
+# instead keeps every field present: a long name is shortened, the deadline
+# is not.
+MAX_FIELD_CHARS = 300
+
+# URL schemes are defanged rather than removed - the convention threat-intel
+# reports use, and for the same reason: the text stays readable and
+# auditable, but Telegram no longer renders it as a tappable link. Removing
+# it outright would hide that the attempt was ever made. Matched without a
+# word boundary on purpose, so a scheme glued to other text is caught too.
+_SCHEME = re.compile("(?i)(https|http|ftps|ftp)://")
+_DEFANGED = {"http": "hxxp", "https": "hxxps", "ftp": "fxp", "ftps": "fxps"}
 
 # Reminders are evaluated once an hour, always. Not configurable, deliberately:
 # the cycle and the reminders are not independent settings. A clock-aligned
@@ -144,13 +165,37 @@ def validate(rules: Sequence[ReminderRule]) -> None:
         )
 
 
+def sanitize_field(value: object) -> str:
+    """One substituted value, made safe to place in a notification (SEC-004).
+
+    Three things happen, in order. Every run of whitespace collapses to a
+    single space, which is what removes line breaks: a value that can contain
+    them can forge structure, and an assignment whose name carries two line
+    breaks and a sentence of its own arrives looking like a second paragraph
+    written by the bot rather than like the name of a task - the student has
+    no way to tell which lines came from Moodle. Then URL schemes are
+    defanged. Then the result is bounded.
+
+    Applied to the values, never to the template: the template comes from the
+    configuration file, which is ours, so its own line breaks survive. Only
+    what came from Moodle is normalised.
+    """
+    text = " ".join(str(value).split())
+    text = _SCHEME.sub(lambda m: _DEFANGED[m.group(1).lower()] + "://", text)
+    if len(text) > MAX_FIELD_CHARS:
+        text = text[: MAX_FIELD_CHARS - 1] + "…"
+    return text
+
+
 def render(template: str, context: dict[str, str]) -> str:
     """Fill a template's placeholders.
 
     Values are substituted, never interpreted, so an assignment called
-    "Taller {1}" is delivered as written.
+    "Taller {1}" is delivered as written - and each value goes through
+    sanitize_field first, so none of them can add lines, links or length the
+    template did not ask for.
     """
-    return template.format(**context)
+    return template.format(**{key: sanitize_field(value) for key, value in context.items()})
 
 
 def describe_remaining(seconds: float) -> str:
