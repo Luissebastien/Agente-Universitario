@@ -4,6 +4,7 @@ import abc
 import sqlite3
 from collections.abc import Iterable
 
+from database.moodle_repository import CURRENT_ROW_FILTER
 from ingestion.models import ResourceDescriptor
 
 
@@ -19,18 +20,6 @@ class ResourceSourceAdapter(abc.ABC):
     def discover(self, conn: sqlite3.Connection) -> Iterable[ResourceDescriptor]: ...
 
 
-# MoodleSync never deletes rows: a file/module Moodle no longer returns (deleted,
-# hidden, or renamed under a new fileurl) keeps its old row. sync_course_contents
-# upserts sections, then modules, then files, so every row Moodle returned in a
-# course's latest contents sync is stamped at or after that sync's sections.
-# Rows older than the course's newest section stamp are therefore stale and are
-# not offered to Ingestion. Courses never content-synced have no sections, the
-# comparison is NULL, and nothing is filtered.
-_CURRENT_ROW_FILTER = """
-    NOT ({alias}.last_synced_at < (
-        SELECT MAX(s.last_synced_at) FROM course_sections s WHERE s.course_id = cm.course_id
-    ))
-"""
 
 
 class MoodleFileSourceAdapter(ResourceSourceAdapter):
@@ -50,7 +39,7 @@ class MoodleFileSourceAdapter(ResourceSourceAdapter):
                 cm.section_id AS section_id
             FROM course_files cf
             JOIN course_modules cm ON cm.id = cf.module_id
-            WHERE {_CURRENT_ROW_FILTER.format(alias="cf")}
+            WHERE {CURRENT_ROW_FILTER.format(alias="cf")}
             ORDER BY cf.id
             """
         ).fetchall()
@@ -84,7 +73,7 @@ class MoodleUrlSourceAdapter(ResourceSourceAdapter):
             SELECT cm.id, cm.course_id, cm.section_id, cm.name, cm.url
             FROM course_modules cm
             WHERE cm.modname = 'url' AND cm.url IS NOT NULL AND cm.url != ''
-              AND {_CURRENT_ROW_FILTER.format(alias="cm")}
+              AND {CURRENT_ROW_FILTER.format(alias="cm")}
             ORDER BY cm.id
             """
         ).fetchall()

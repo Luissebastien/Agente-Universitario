@@ -18,6 +18,31 @@ from moodle.models import (
 )
 
 
+# What "Moodle still has this" means, in one place, because two layers now
+# ask it: Ingestion, to decide what to offer for download, and the Read
+# Model, to decide whether a stored material is still current.
+#
+# MoodleSync never deletes rows: a file or module Moodle stops returning
+# (deleted, hidden, or renamed under a new fileurl) keeps its old row.
+# sync_course_contents upserts sections, then modules, then files, so every
+# row Moodle returned in a course's latest contents sync is stamped at or
+# after that sync's sections. Rows older than the course's newest section
+# stamp are therefore gone from Moodle.
+#
+# The obvious alternative - comparing resources.last_synced_at - is wrong:
+# upsert_resource() runs only from ingest(), and only for resources that
+# needed downloading, so that column records when a resource was last
+# fetched, not when Moodle last confirmed it exists. Filtering on it would
+# hide every unchanged resource, which is nearly all of them.
+#
+# {alias} is the table being judged; cm.course_id must be in scope.
+CURRENT_ROW_FILTER = """
+    NOT ({alias}.last_synced_at < (
+        SELECT MAX(s.last_synced_at) FROM course_sections s WHERE s.course_id = cm.course_id
+    ))
+"""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 

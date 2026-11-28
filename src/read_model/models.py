@@ -87,3 +87,9 @@ class MaterialSummary:
     extraction_status: str | None
     extractor_name: str | None
     extracted_at: str | None
+    # Whether Moodle still lists this material. Rows are never deleted, so a
+    # file a teacher withdrew stays here with everything that was extracted
+    # from it - the student did study with it, and hiding it would lose that.
+    # Shown, marked, rather than dropped (A-05). Decided by the same rule
+    # Ingestion uses to pick what to download, so the two cannot disagree.
+    still_in_moodle: bool = True

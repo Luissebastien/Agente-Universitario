@@ -6,6 +6,7 @@ import time
 from database import extraction_repository as extraction_repo
 from database import ingestion_repository as ingestion_repo
 from database import moodle_repository as moodle_repo
+from database.moodle_repository import CURRENT_ROW_FILTER
 from extraction.models import ExtractedDocument
 from ingestion.models import Resource
 from moodle.models import CalendarEvent, Grade
@@ -91,7 +92,22 @@ _MATERIALS_BASE_SQL = """
         r.source_type, r.source_url,
         rv.id AS latest_version_id, rv.version_number AS latest_version_number,
         rv.mimetype, rv.size_bytes, rv.ingested_at,
-        ed.status AS extraction_status, ed.extractor_name, ed.extracted_at
+        ed.status AS extraction_status, ed.extractor_name, ed.extracted_at,
+        (
+            EXISTS (
+                SELECT 1 FROM course_files cf
+                JOIN course_modules cm ON cm.id = cf.module_id
+                WHERE r.source_type = 'file'
+                  AND cf.fileurl = r.external_reference
+                  AND {file_filter}
+            )
+            OR EXISTS (
+                SELECT 1 FROM course_modules cm
+                WHERE r.source_type = 'url' AND cm.modname = 'url'
+                  AND CAST(cm.id AS TEXT) = r.external_reference
+                  AND {url_filter}
+            )
+        ) AS still_in_moodle
     FROM resources r
     LEFT JOIN resource_versions rv
         ON rv.resource_id = r.id
@@ -107,6 +123,14 @@ _MATERIALS_BASE_SQL = """
 # "Latest version" / "latest extraction attempt" is defined once above and
 # shared by both queries below, so get_course_materials() and get_material()
 # can never disagree on what "latest" means for the same resource.
+# Filled with the one shared definition of "Moodle still has this"
+# (moodle_repository.CURRENT_ROW_FILTER), so a material the Read Model calls
+# current is exactly one Ingestion would still offer to download.
+_MATERIALS_BASE_SQL = _MATERIALS_BASE_SQL.format(
+    file_filter=CURRENT_ROW_FILTER.format(alias="cf").strip(),
+    url_filter=CURRENT_ROW_FILTER.format(alias="cm").strip(),
+)
+
 _MATERIALS_BY_COURSE_SQL = _MATERIALS_BASE_SQL + " WHERE r.course_id = ? ORDER BY r.name"
 _MATERIAL_BY_ID_SQL = _MATERIALS_BASE_SQL + " WHERE r.id = ?"
 
@@ -119,6 +143,7 @@ def _row_to_material_summary(row: sqlite3.Row) -> MaterialSummary:
         latest_version_id=row["latest_version_id"],
         latest_version_number=row["latest_version_number"], mimetype=row["mimetype"],
         size_bytes=row["size_bytes"], ingested_at=row["ingested_at"],
+        still_in_moodle=bool(row["still_in_moodle"]),
         extraction_status=row["extraction_status"], extractor_name=row["extractor_name"],
         extracted_at=row["extracted_at"],
     )
