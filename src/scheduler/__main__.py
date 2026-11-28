@@ -17,6 +17,7 @@ from scheduler.app import (
     run_daemon,
     run_manual,
     run_purge,
+    run_weekly_plan,
     run_whoami,
 )
 from scheduler.config import (
@@ -36,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--job", choices=ALL_JOBS, help="run one job now (manual execution)")
     mode.add_argument("--status", action="store_true", help="show scheduler status and history")
+    mode.add_argument("--weekly-plan", action="store_true",
+                      help="print this week's plan from what is already synchronised")
     mode.add_argument("--whoami", action="store_true",
                       help="print the Moodle userid this token belongs to (for MOODLE_EXPECTED_USERID)")
     mode.add_argument("--purge", action="store_true",
@@ -52,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.status:
         return print_status(config)
+    if args.weekly_plan:
+        # Reads the local database only, like --status: no credentials needed.
+        return run_weekly_plan(config)
     if args.purge:
         # Deliberately before configure_logging: a purge prints a report,
         # it does not belong in the scheduler's operational log.

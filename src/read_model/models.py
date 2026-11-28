@@ -93,3 +93,13 @@ class MaterialSummary:
     # Shown, marked, rather than dropped (A-05). Decided by the same rule
     # Ingestion uses to pick what to download, so the two cannot disagree.
     still_in_moodle: bool = True
+    # Moodle's own timemodified (unix seconds): when the teacher last posted
+    # or changed this material, which is a different question from
+    # ingested_at, when we happened to download it. Only the former answers
+    # "is this new to me this week" - on the first sync of a term every row
+    # is freshly ingested while almost nothing is newly posted.
+    #
+    # None for 'url' resources: Moodle returns no timemodified for a url
+    # module and the sync stores none, so their posting date is genuinely
+    # unknown rather than old. Callers must not read None as "not new".
+    posted_at: int | None = None

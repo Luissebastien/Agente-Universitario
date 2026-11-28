@@ -183,6 +183,17 @@ de ese módulo son invisibles para la API; el código trata un aviso como
 en el log de Moodle. Son escrituras disfrazadas de lectura: marcarían el
 recurso como visto por ti sin que lo hayas abierto.
 
+**Los módulos `url` no traen fecha de publicación almacenada.** El sync guarda
+la dirección en `course_modules.url` y no crea fila en `course_files`, así que
+no queda ningún `timemodified` para ellos. Consecuencia concreta: el plan
+semanal no puede decir si un enlace es nuevo, y por no inventarlo lo omite de
+"material nuevo" (DEC-072). Son la mayoría de los recursos ingeridos — 75 de
+100 en la medición del 2026-11-28.
+
+Se cierra en el sync, no en el plan: `core_course_get_contents` devuelve para
+un módulo `url` un `contents[]` con `timemodified`, que hoy se descarta.
+Pendiente como **A-08**.
+
 ---
 
 ## 5. Lista completa

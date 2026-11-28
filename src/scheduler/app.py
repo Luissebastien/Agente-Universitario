@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
 
+from agent import weekly_plan
 from database import extraction_repository as extraction_repo
 from database import ingestion_repository as ingestion_repo
 from database import reminder_repository as reminder_repo
@@ -212,6 +213,25 @@ def print_status(config: SchedulerConfig) -> int:
         _print_reminders(conn, config)
         _print_deferrals(conn, tz)
         _print_abandoned_extractions(conn, tz)
+    finally:
+        conn.close()
+    return EXIT_OK
+
+
+def run_weekly_plan(config: SchedulerConfig) -> int:
+    """Print this week's plan, built from what is already synchronised.
+
+    Reads only, calls nothing: the plan is whatever the last successful sync
+    left behind, which is also why it can be run at any time without waiting
+    for a cycle.
+    """
+    if not config.database_path.exists():
+        print("No database yet - the scheduler has never run.", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+    conn = connect(config.database_path)
+    try:
+        plan = weekly_plan.build(conn, config.timezone, datetime.now(config.timezone))
+        print(weekly_plan.render(plan))
     finally:
         conn.close()
     return EXIT_OK

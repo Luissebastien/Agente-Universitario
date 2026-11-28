@@ -396,6 +396,53 @@ sin tocar código ni base de datos.
 
 ---
 
+## Plan semanal
+
+El primer entregable del sistema: lo que hay que hacer esta semana, por curso,
+armado con lo ya sincronizado.
+
+```sh
+sudo -u agente-u /opt/agente-u/.venv/bin/python -m scheduler     --config /etc/agente-u/scheduler.toml --weekly-plan
+```
+
+Lee **solo** la base de datos local. No llama a Moodle, no descarga nada y no
+necesita credenciales, igual que `--status`: si lo que quieres es un plan al
+día, sincroniza primero (`--job moodle_sync`) y luego pídelo.
+
+Para guardarlo en un archivo:
+
+```sh
+sudo -u agente-u /opt/agente-u/.venv/bin/python -m scheduler     --config /etc/agente-u/scheduler.toml --weekly-plan > plan.txt
+```
+
+### Qué muestra y qué no
+
+| Sección | De dónde sale |
+|---|---|
+| Entregas | Tareas con vencimiento en los próximos 8 días que Moodle confirma **no** entregadas |
+| Entregas sin estado confirmado | Vencen esta semana, pero Moodle nunca dijo si se entregaron |
+| Calendario | Eventos del calendario que no repiten una entrega ya listada: cierres de cuestionario, sobre todo |
+| Material nuevo | Material que **Moodle** dice que el profesor publicó o cambió en los últimos 7 días |
+| Retirado de Moodle | Material que ya no aparece en el curso, mostrado y marcado (A-05) |
+| Calificaciones | Solo las que llevan nota de verdad; un `-` de Moodle significa "sin calificar" y no se lista |
+
+Un curso sin nada en ninguna sección no aparece. Si ningún curso tiene nada, el
+plan lo dice en una línea en lugar de imprimir un documento vacío.
+
+**Dos límites que conviene conocer antes de confiar en una sección:**
+
+*Material nuevo* usa la fecha de Moodle, no la de descarga (DEC-072). El efecto
+secundario es que los recursos de tipo enlace (`url`) **nunca** salen ahí:
+Moodle no da `timemodified` para ellos, así que su fecha de publicación es
+desconocida y el plan no la inventa en ninguna dirección. Un enlace añadido
+esta semana no se reporta. Está en el backlog como **A-08**.
+
+*Entregas sin estado confirmado* no es un error: es el sistema diciendo lo que
+no sabe. Si una tarea aparece ahí de forma persistente, compruébala en Moodle a
+mano; el estado de entrega se sincroniza con `--job moodle_sync`.
+
+---
+
 ## Logs
 
 journald guarda **todo el historial**, no solo lo que ves con `-f`:

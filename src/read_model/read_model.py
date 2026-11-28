@@ -107,7 +107,11 @@ _MATERIALS_BASE_SQL = """
                   AND CAST(cm.id AS TEXT) = r.external_reference
                   AND {url_filter}
             )
-        ) AS still_in_moodle
+        ) AS still_in_moodle,
+        (
+            SELECT MAX(cf.timemodified) FROM course_files cf
+            WHERE r.source_type = 'file' AND cf.fileurl = r.external_reference
+        ) AS posted_at
     FROM resources r
     LEFT JOIN resource_versions rv
         ON rv.resource_id = r.id
@@ -143,7 +147,7 @@ def _row_to_material_summary(row: sqlite3.Row) -> MaterialSummary:
         latest_version_id=row["latest_version_id"],
         latest_version_number=row["latest_version_number"], mimetype=row["mimetype"],
         size_bytes=row["size_bytes"], ingested_at=row["ingested_at"],
-        still_in_moodle=bool(row["still_in_moodle"]),
+        still_in_moodle=bool(row["still_in_moodle"]), posted_at=row["posted_at"],
         extraction_status=row["extraction_status"], extractor_name=row["extractor_name"],
         extracted_at=row["extracted_at"],
     )
