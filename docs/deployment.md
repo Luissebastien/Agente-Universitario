@@ -122,6 +122,7 @@ sudo install -m 644 deploy/scheduler.toml /etc/agente-u/scheduler.toml
 sudo tee /etc/agente-u/env >/dev/null <<'EOF'
 MOODLE_URL=https://campusvirtual.example.edu
 MOODLE_TOKEN=<pega-aqui-el-token>
+MOODLE_EXPECTED_USERID=<ver abajo>
 EOF
 sudo chmod 600 /etc/agente-u/env
 sudo chown root:root /etc/agente-u/env
@@ -133,6 +134,28 @@ en el historial). `scheduler.toml` no admite secretos por diseño.
 
 El archivo tiene que estar en modo 600: lo lee systemd como root antes de
 bajar a `agente-u`, de modo que el propio servicio no necesita leerlo.
+
+### De quién es el token
+
+`MOODLE_EXPECTED_USERID` es el identificador que Moodle da al dueño del token.
+Sin él, sustituir el token —por un error al copiar, o por alguien con acceso
+al archivo— haría que el sistema sincronizara los cursos, las tareas y las
+notas de otra persona **sin que nada pareciera estar mal**. Con él, el proceso
+se detiene.
+
+No se puede consultar en ninguna pantalla de Moodle, así que hay un comando
+que lo averigua:
+
+```sh
+sudo -u agente-u /opt/agente-u/.venv/bin/python -m scheduler     --config /etc/agente-u/scheduler.toml --whoami
+```
+
+Imprime el userid y la línea exacta que hay que añadir. Ese comando es el
+único que **no** exige la variable, porque existe precisamente para
+descubrirla.
+
+Si más adelante cambias el token por uno nuevo tuyo, el userid no cambia. Si
+cambia, es que el token no es tuyo.
 
 ### Telegram (opcional)
 

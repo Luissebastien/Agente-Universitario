@@ -24,6 +24,7 @@ from extraction.extractors import (
 )
 from extraction.ocr import ZipBombError, assert_zip_within_limits
 from moodle.client import MoodleClient
+from moodle.exceptions import MoodleAPIError, MoodleError, MoodleIdentityError
 from notifications.reminders import MAX_FIELD_CHARS, render, sanitize_field
 from notifications.telegram import telegram_provider_from_env
 from scheduler.preflight import check_moodle, check_telegram, validate_environment
@@ -343,6 +344,7 @@ class StartupCredentialCheckTests(unittest.TestCase):
     GOOD_ENV = {
         "MOODLE_URL": "https://campusvirtual.example.edu",
         "MOODLE_TOKEN": GOOD_TOKEN,
+        "MOODLE_EXPECTED_USERID": "15465",
         "TELEGRAM_BOT_TOKEN": GOOD_BOT_TOKEN,
         "TELEGRAM_CHAT_ID": GOOD_CHAT_ID,
     }
@@ -362,6 +364,29 @@ class StartupCredentialCheckTests(unittest.TestCase):
             problems = check_moodle()
         self.assertEqual(len(problems), 1)
         self.assertIn("MOODLE_TOKEN", problems[0])
+
+    # -- SEC-010 ---------------------------------------------------------
+
+    def test_a_missing_expected_userid_is_reported_and_says_how_to_find_it(self) -> None:
+        # The one credential here that cannot be looked up in a settings
+        # page, so the message has to point at the command that reveals it.
+        with self.env(MOODLE_EXPECTED_USERID=None):
+            problems = check_moodle()
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("MOODLE_EXPECTED_USERID", problems[0])
+        self.assertIn("--whoami", problems[0])
+
+    def test_an_expected_userid_that_is_not_a_number_is_reported(self) -> None:
+        for bad in ("abc", "0", "-3", "15465x"):
+            with self.subTest(bad=bad), self.env(MOODLE_EXPECTED_USERID=bad):
+                problems = check_moodle()
+            self.assertEqual(len(problems), 1)
+            self.assertIn("positive whole number", problems[0])
+
+    def test_whoami_does_not_demand_the_value_it_exists_to_discover(self) -> None:
+        with self.env(MOODLE_EXPECTED_USERID=None):
+            self.assertEqual(validate_environment(require_identity=False), [])
 
     def test_a_placeholder_left_from_the_example_file_is_reported(self) -> None:
         with self.env(MOODLE_TOKEN="tu-token-aqui"):
@@ -406,5 +431,91 @@ class StartupCredentialCheckTests(unittest.TestCase):
             self.assertEqual(validate_environment(require_moodle=False), [])
 
 
+# ==========================================================================
+# SEC-010  A swapped token would sync somebody else's courses in silence
+# ==========================================================================
+
+class MoodleIdentityTests(unittest.TestCase):
+    """Nothing about a database built from the wrong token looks wrong.
+
+    The courses are real, the grades are real, the deadlines are real - they
+    just belong to another person. That is why this is checked rather than
+    trusted: there is no later symptom to notice.
+    """
+
+    URL = "https://campusvirtual.example.edu"
+
+    def client(self, expected):
+        return MoodleClient(self.URL, GOOD_TOKEN, expected_userid=expected)
+
+    @staticmethod
+    def responding_with(userid):
+        """A call() that answers get_site_info with this userid."""
+        return lambda name, params=None: {"userid": userid, "sitename": "x"}
+
+    def test_the_expected_user_is_accepted(self) -> None:
+        c = self.client(15465)
+        c.call = self.responding_with(15465)
+
+        self.assertEqual(c.get_site_info()["userid"], 15465)
+
+    def test_a_different_user_stops_everything(self) -> None:
+        c = self.client(15465)
+        c.call = self.responding_with(99999)
+
+        with self.assertRaises(MoodleIdentityError) as raised:
+            c.get_site_info()
+
+        self.assertEqual((raised.exception.expected, raised.exception.actual), (15465, 99999))
+        self.assertIn("another person", str(raised.exception))
+
+    def test_the_mismatch_is_not_an_api_error_so_nothing_retries_it(self) -> None:
+        # A retry would just ask the same wrong token again. The scheduler
+        # retries MoodleAPIError; this must not be one.
+        self.assertFalse(issubclass(MoodleIdentityError, MoodleAPIError))
+        self.assertTrue(issubclass(MoodleIdentityError, MoodleError))
+
+    def test_a_missing_userid_in_the_response_is_a_mismatch(self) -> None:
+        # Fail closed: an answer that does not say who it belongs to is not
+        # an answer that it belongs to the right person.
+        c = self.client(15465)
+        c.call = lambda name, params=None: {"sitename": "x"}
+
+        with self.assertRaises(MoodleIdentityError):
+            c.get_site_info()
+
+    def test_every_call_is_checked_not_only_the_first(self) -> None:
+        # The token is read per process, and a replaced one must not be
+        # adopted because an earlier call happened to succeed.
+        c = self.client(15465)
+        c.call = self.responding_with(15465)
+        c.get_site_info()
+
+        c.call = self.responding_with(99999)
+        with self.assertRaises(MoodleIdentityError):
+            c.get_site_info()
+
+    def test_without_an_expected_user_the_check_is_off(self) -> None:
+        c = self.client(None)
+        c.call = self.responding_with(99999)
+
+        self.assertEqual(c.get_site_info()["userid"], 99999)
+
+    def test_from_env_reads_the_expected_user(self) -> None:
+        env = {"MOODLE_URL": self.URL, "MOODLE_TOKEN": GOOD_TOKEN,
+               "MOODLE_EXPECTED_USERID": "15465"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(MoodleClient.from_env()._expected_userid, 15465)
+
+    def test_an_unreadable_expected_user_disables_the_check_rather_than_breaking(self) -> None:
+        # preflight is what insists the value is set and sane. Here a bad one
+        # must not be read as "expect user 0", which would reject everything.
+        env = {"MOODLE_URL": self.URL, "MOODLE_TOKEN": GOOD_TOKEN,
+               "MOODLE_EXPECTED_USERID": "not-a-number"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertIsNone(MoodleClient.from_env()._expected_userid)
+
+
 if __name__ == "__main__":
+
     unittest.main()

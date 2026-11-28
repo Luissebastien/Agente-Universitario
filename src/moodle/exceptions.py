@@ -50,3 +50,23 @@ class MoodleUntrustedURLError(MoodleError):
     Raised before any HTTP request is made, so the token is never sent
     anywhere other than the Moodle instance configured via base_url.
     """
+
+
+class MoodleIdentityError(MoodleError):
+    """Moodle answered as a different user than the one this install expects.
+
+    Not a transient failure and deliberately not retried: the token in the
+    environment belongs to somebody else. Everything downstream - courses,
+    assignments, grades, deadlines - would be that person's, and nothing in
+    the resulting database would look wrong (SEC-010).
+    """
+
+    def __init__(self, expected: int, actual: int | None) -> None:
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"Moodle identified the token's owner as userid {actual}, but this "
+            f"installation expects {expected}. Synchronising would fill the "
+            "database with another person's courses and grades. Check "
+            "MOODLE_TOKEN and MOODLE_EXPECTED_USERID."
+        )

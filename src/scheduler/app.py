@@ -3,6 +3,7 @@ services, and runs the daemon, a manual request, or a status report."""
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sqlite3
 import sys
@@ -22,6 +23,7 @@ from extraction.extract import (
 from extraction.ocr import DoctrOcrEngine
 from ingestion.storage import FilesystemStorage
 from moodle.client import MoodleClient
+from moodle.exceptions import MoodleError
 from notifications.providers import LogNotificationProvider, NotificationProvider
 from notifications.service import NotificationService
 from notifications.telegram import telegram_provider_from_env
@@ -212,6 +214,42 @@ def print_status(config: SchedulerConfig) -> int:
         _print_abandoned_extractions(conn, tz)
     finally:
         conn.close()
+    return EXIT_OK
+
+
+def run_whoami() -> int:
+    """Print the userid Moodle gives for the configured token (SEC-010).
+
+    Exists to answer the one question the identity check creates: what should
+    MOODLE_EXPECTED_USERID hold? The check is deliberately not applied here -
+    this is how the value is discovered, so refusing to run without it would
+    be circular. When the variable is already set, the answer says whether it
+    agrees, which is also how a swapped token is diagnosed.
+    """
+    try:
+        with MoodleClient.from_env(expected_userid_var="") as client:
+            info = client.get_site_info()
+    except MoodleError as exc:
+        print(f"Could not ask Moodle: {safe_error(exc)}", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+
+    userid = info.get("userid")
+    print(f"Moodle reports this token belongs to userid: {userid}")
+    expected = os.environ.get("MOODLE_EXPECTED_USERID", "").strip()
+    if not expected:
+        print("\nMOODLE_EXPECTED_USERID is not set. Add this line to the "
+              "environment file:")
+        print(f"\n    MOODLE_EXPECTED_USERID={userid}\n")
+        print("From then on a replaced token stops the process instead of "
+              "quietly syncing someone else's courses.")
+    elif expected == str(userid):
+        print(f"MOODLE_EXPECTED_USERID={expected} agrees. Nothing to do.")
+    else:
+        print(f"\nMOODLE_EXPECTED_USERID is {expected}, which does NOT match.",
+              file=sys.stderr)
+        print("Either the token was replaced, or the variable is wrong. The "
+              "scheduler will refuse to sync until they agree.", file=sys.stderr)
+        return EXIT_UNAVAILABLE
     return EXIT_OK
 
 

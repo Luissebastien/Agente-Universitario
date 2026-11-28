@@ -168,7 +168,7 @@ controles a mitad de camino. **Es el primero que hay que hacer.**
 
 ---
 
-## SEC-010 · La identidad de Moodle no se fija nunca
+## SEC-010 · La identidad de Moodle no se fija nunca · **RESUELTO 2026-11-28**
 
 **Dónde** `src/moodle/client.py:140` y `:246`
 **Gravedad** Media
@@ -184,9 +184,23 @@ base de datos que parece suya.
 arranque junto al resto (`src/scheduler/preflight.py`) y en cada
 `get_site_info()`. Un `userid` distinto del esperado para el proceso.
 
-**Por qué no ahora** Añade una variable de entorno obligatoria, y eso cambia
-`.env.example`, `docs/deployment.md` y el procedimiento de instalación. Vale
-la pena, pero es un cambio de configuración, no solo de código.
+**Resuelto el 2026-11-28** (Fase 2.0). `MOODLE_EXPECTED_USERID` se exige en
+`preflight.check_moodle()` y se comprueba en `MoodleClient.get_site_info()`,
+que es el único punto donde se aprende la identidad del token. Un userid
+distinto lanza `MoodleIdentityError`, que **no** hereda de `MoodleAPIError`
+para que el scheduler no lo reintente: reintentar volvería a preguntarle al
+mismo token equivocado.
+
+Se comprueba en **cada** llamada, no solo en la primera: el token se lee del
+entorno una vez por proceso, y uno sustituido no debe adoptarse porque una
+llamada anterior saliera bien.
+
+El problema de arranque —la variable es obligatoria, pero su valor solo lo
+sabe Moodle— se resuelve con `--whoami`, el único modo que no la exige.
+Verificado contra el Moodle real: devuelve el userid y la línea a añadir.
+
+Lo previsto se cumplió: cambió `.env.example`, `docs/deployment.md` y el
+procedimiento de instalación.
 
 ---
 

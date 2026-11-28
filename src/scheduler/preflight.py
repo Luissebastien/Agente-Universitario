@@ -104,12 +104,44 @@ def _check_shape(name: str, pattern: re.Pattern[str], description: str) -> list[
     return []
 
 
-def check_moodle() -> list[str]:
-    """What is wrong with the Moodle credentials, or an empty list."""
+def _check_expected_userid(name: str) -> list[str]:
+    """SEC-010. Required, not optional, and that is the whole point.
+
+    A token belongs to a person. Swap it - by mistyping, by pasting the wrong
+    one, or because somebody with access to the environment file changed it -
+    and the next sync fills the database with that person's courses, grades
+    and deadlines. Nothing about the result looks wrong, which is why the
+    expected owner has to be stated somewhere rather than inferred from
+    whichever token happens to be present.
+
+    The message says how to find the value, because it is the one credential
+    here that cannot be looked up in a settings page.
+    """
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return [
+            f"{name} is not set. It is the Moodle userid this installation "
+            "belongs to, and without it a swapped token would sync somebody "
+            "else's courses unnoticed. Find it by running --whoami"
+        ]
+    if not value.isdigit() or int(value) <= 0:
+        return [f"{name} must be a positive whole number (Moodle's own userid)"]
+    return []
+
+
+def check_moodle(*, require_identity: bool = True) -> list[str]:
+    """What is wrong with the Moodle credentials, or an empty list.
+
+    require_identity is False for --whoami, which exists precisely to find
+    the value MOODLE_EXPECTED_USERID should hold: demanding it there would
+    leave no way to learn it.
+    """
     problems = _check_moodle_url("MOODLE_URL")
     problems += _check_shape(
         "MOODLE_TOKEN", _MOODLE_TOKEN, "a Moodle web service token"
     )
+    if require_identity:
+        problems += _check_expected_userid("MOODLE_EXPECTED_USERID")
     return problems
 
 
@@ -141,7 +173,9 @@ def check_telegram() -> list[str]:
     return problems
 
 
-def validate_environment(*, require_moodle: bool = True) -> list[str]:
+def validate_environment(
+    *, require_moodle: bool = True, require_identity: bool = True
+) -> list[str]:
     """Every problem with the credentials in the environment, in report order.
 
     Returns all of them rather than raising on the first, so one startup
@@ -149,6 +183,6 @@ def validate_environment(*, require_moodle: bool = True) -> list[str]:
     """
     problems: list[str] = []
     if require_moodle:
-        problems += check_moodle()
+        problems += check_moodle(require_identity=require_identity)
     problems += check_telegram()
     return problems

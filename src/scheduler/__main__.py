@@ -17,6 +17,7 @@ from scheduler.app import (
     run_daemon,
     run_manual,
     run_purge,
+    run_whoami,
 )
 from scheduler.config import (
     ALL_JOBS,
@@ -35,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--job", choices=ALL_JOBS, help="run one job now (manual execution)")
     mode.add_argument("--status", action="store_true", help="show scheduler status and history")
+    mode.add_argument("--whoami", action="store_true",
+                      help="print the Moodle userid this token belongs to (for MOODLE_EXPECTED_USERID)")
     mode.add_argument("--purge", action="store_true",
                       help="delete ALL academic data after backing up (end of term)")
     parser.add_argument("--yes", action="store_true",
@@ -60,7 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     # blocked by one being wrong. Moodle is required for the pipeline jobs and
     # for the daemon, which runs them; --job notifications needs only Telegram.
     problems = validate_environment(
-        require_moodle=args.job is None or args.job in PIPELINE
+        require_moodle=args.job is None or args.job in PIPELINE or args.whoami,
+        # --whoami is how MOODLE_EXPECTED_USERID is discovered, so it cannot
+        # be made to depend on it.
+        require_identity=not args.whoami,
     )
     if problems:
         print("Credential check failed:", file=sys.stderr)
@@ -71,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_UNAVAILABLE
+
+    if args.whoami:
+        return run_whoami()
 
     configure_logging(config)
     try:

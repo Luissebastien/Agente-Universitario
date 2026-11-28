@@ -16,6 +16,7 @@ from moodle.exceptions import (
     MoodleConnectionError,
     MoodleError,
     MoodleHTTPError,
+    MoodleIdentityError,
     MoodleResourceTooLargeError,
     MoodleUntrustedURLError,
 )
@@ -101,6 +102,7 @@ class MoodleClient:
         token: str,
         timeout: float = _DEFAULT_TIMEOUT,
         max_resource_bytes: int = MAX_RESOURCE_BYTES,
+        expected_userid: int | None = None,
     ) -> None:
         if not base_url:
             raise ValueError("base_url is required")
@@ -138,6 +140,10 @@ class MoodleClient:
         self._max_resource_bytes = max_resource_bytes
         self._connection: http.client.HTTPConnection | None = None
         self._site_userid: int | None = None
+        # SEC-010: who this installation believes the token belongs to. None
+        # disables the check, which is what every test and any caller that
+        # legitimately does not know the id yet relies on.
+        self._expected_userid = expected_userid
 
     @classmethod
     def from_env(
@@ -145,6 +151,7 @@ class MoodleClient:
         *,
         url_var: str = "MOODLE_URL",
         token_var: str = "MOODLE_TOKEN",
+        expected_userid_var: str = "MOODLE_EXPECTED_USERID",
         timeout: float = _DEFAULT_TIMEOUT,
         max_resource_bytes: int = MAX_RESOURCE_BYTES,
     ) -> MoodleClient:
@@ -152,7 +159,14 @@ class MoodleClient:
         token = os.environ.get(token_var)
         if not base_url or not token:
             raise ValueError(f"{url_var} and {token_var} must both be set in the environment")
-        return cls(base_url, token, timeout=timeout, max_resource_bytes=max_resource_bytes)
+        # Absent or unreadable means the check is off. preflight is what
+        # insists on it being set; a malformed value here must not be read as
+        # "expect user 0" and must not crash a client that would otherwise work.
+        raw = os.environ.get(expected_userid_var, "").strip()
+        expected_userid = int(raw) if raw.isdigit() else None
+        return cls(base_url, token, timeout=timeout,
+                   max_resource_bytes=max_resource_bytes,
+                   expected_userid=expected_userid)
 
     def close(self) -> None:
         if self._connection is not None:
@@ -239,9 +253,18 @@ class MoodleClient:
     # -- verified public operations -------------------------------------------
 
     def get_site_info(self) -> dict[str, Any]:
-        """core_webservice_get_site_info: identity, version, and authorized functions."""
+        """core_webservice_get_site_info: identity, version, and authorized functions.
+
+        This is the one place the identity behind the token is learned, so it
+        is where SEC-010 is enforced: if the caller said which user to expect
+        and Moodle names a different one, nothing proceeds. Checked on every
+        call rather than once, because the token is read from the environment
+        per process and a replaced token must not be adopted silently.
+        """
         data = self.call("core_webservice_get_site_info")
         userid = data.get("userid")
+        if self._expected_userid is not None and userid != self._expected_userid:
+            raise MoodleIdentityError(self._expected_userid, userid)
         if isinstance(userid, int):
             self._site_userid = userid
         return data
