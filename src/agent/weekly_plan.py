@@ -96,13 +96,14 @@ def build(conn, tz: tzinfo, now: datetime) -> WeeklyPlan:
         # lists below - does not silently suppress its own calendar entry as
         # a duplicate of a line that was never written.
         shown_deadlines = {a.duedate for a in (*outstanding, *unconfirmed)}
+        new_material, withdrawn = _materials(read_model, course.id, material_cutoff)
         courses.append(PlanCourse(
             name=_text(course.fullname),
             due=_lines(outstanding, tz),
             unknown=_lines(unconfirmed, tz),
             events=_events(read_model, course.id, now_ts, horizon, tz, shown_deadlines),
-            materials=_new_materials(read_model, course.id, material_cutoff),
-            withdrawn=_withdrawn(read_model, course.id),
+            materials=new_material,
+            withdrawn=withdrawn,
             grades=_grades(read_model, course.id),
         ))
     return WeeklyPlan(
@@ -158,38 +159,35 @@ def _events(read_model, course_id, now_ts, horizon, tz, due_times) -> list[str]:
     ]
 
 
-def _new_materials(read_model, course_id, cutoff: int) -> list[str]:
-    """Material Moodle says the teacher posted or changed inside the window.
+def _materials(read_model, course_id, cutoff: int) -> tuple[list[str], list[str]]:
+    """(new this week, withdrawn from Moodle), from one pass over the course.
 
-    Deliberately not ingested_at, which is when this system downloaded the
-    file. The two differ exactly when it matters most: on the first sync of a
-    term every resource is newly ingested, so ingested_at reported a hundred
-    items as new in courses where nothing had been posted at all.
+    **New** is what Moodle says the teacher posted or changed inside the
+    window - posted_at, never ingested_at. ingested_at is when this system
+    downloaded the file, and the two differ exactly where it matters most:
+    on the first sync of a term every resource is freshly ingested, so
+    ingested_at announced a hundred new materials in courses where nothing
+    had been posted at all.
 
     A resource whose posting date is unknown (posted_at is None - every 'url'
-    resource, since Moodle returns no timemodified for those) is left out
-    rather than guessed at in either direction. It is not claimed to be new,
-    and nothing pretends to know that it is old; the honest consequence is
-    that a link added this week is not reported, which is recorded as a known
-    gap rather than papered over.
+    resource, since Moodle returns no timemodified for one) is left out
+    instead of being guessed at in either direction. It is not called new,
+    and nothing pretends to know it is old. The honest cost is that a link
+    added this week goes unreported; that is recorded as A-08 rather than
+    papered over, and it is fixable in the sync, not here.
+
+    **Withdrawn** is material Moodle no longer lists (A-05), worth a heading
+    of its own: a teacher replacing a guide with a corrected one is exactly
+    the case where studying from the old copy goes wrong, and the student is
+    the only one who can judge whether that matters.
     """
-    return sorted(
-        _text(m.name) for m in read_model.get_course_materials(course_id)
-        if m.still_in_moodle and m.posted_at is not None and m.posted_at >= cutoff
-    )
-
-
-def _withdrawn(read_model, course_id) -> list[str]:
-    """Material Moodle no longer lists (A-05).
-
-    Worth a line of its own: a teacher replacing a guide with a corrected one
-    is exactly the case where studying from the old copy goes wrong, and the
-    student is the only one who can tell whether that matters.
-    """
-    return sorted(
-        _text(m.name) for m in read_model.get_course_materials(course_id)
-        if not m.still_in_moodle
-    )
+    new, withdrawn = [], []
+    for m in read_model.get_course_materials(course_id):
+        if not m.still_in_moodle:
+            withdrawn.append(_text(m.name))
+        elif m.posted_at is not None and m.posted_at >= cutoff:
+            new.append(_text(m.name))
+    return sorted(new), sorted(withdrawn)
 
 
 def _grades(read_model, course_id) -> list[str]:
