@@ -18,6 +18,7 @@ from ingestion.models import ResourceDescriptor
 from ingestion.source_adapters import MoodleFileSourceAdapter, MoodleUrlSourceAdapter
 from ingestion.storage import Storage
 from moodle.client import MoodleClient
+from moodle.exceptions import MoodleIdentityError
 from moodle.sync import MoodleSync
 from notifications.models import assignment_id_of
 from notifications.service import NotificationService
@@ -62,6 +63,22 @@ class JobResult:
     error: str | None = None
 
 
+class FatalJobError(Exception):
+    """A job failure that must not be retried.
+
+    The scheduler retries a failed attempt up to MAX_ATTEMPTS, which is right
+    for the failures jobs usually hit - a dropped connection, a 500, a file
+    that was not ready. A FatalJobError says the opposite: trying again would
+    only reproduce the same failure, so the scheduler should stop after one
+    attempt and still fail the job (dependents do not run).
+
+    Kept here, at the boundary the scheduler already imports, so the scheduler
+    recognises it without importing a single domain exception. A job
+    translates whatever domain error is non-retryable into this; today the one
+    case is a Moodle identity mismatch (SEC-010).
+    """
+
+
 class Job(abc.ABC):
     name: str
 
@@ -98,8 +115,15 @@ class MoodleSyncJob(Job):
         # Startup is a full (reconciling) sync; every other run is incremental
         # from the last successful one. Never-succeeded also means full.
         since = None if context.trigger == TRIGGER_STARTUP else self._checkpoint()
-        with self._client_factory() as client:
-            report = MoodleSync(client, self._conn).sync_changes(since)
+        try:
+            with self._client_factory() as client:
+                report = MoodleSync(client, self._conn).sync_changes(since)
+        except MoodleIdentityError as exc:
+            # SEC-010: the token in the environment belongs to someone else.
+            # Retrying asks the very same wrong token again, so it is fatal,
+            # not transient - and failing here stops ingestion and extraction
+            # from running on what would be another person's data.
+            raise FatalJobError(str(exc)) from exc
         for warning in report.item_warnings:
             logger.warning("moodle_sync item warning: %s", warning)
         error = None

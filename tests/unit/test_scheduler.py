@@ -13,6 +13,7 @@ from scheduler.jobs import (
     TRIGGER_INTERVAL,
     TRIGGER_MANUAL,
     TRIGGER_STARTUP,
+    FatalJobError,
     JobResult,
 )
 from scheduler.scheduler import MAX_ATTEMPTS, RequestResult, Scheduler
@@ -329,6 +330,51 @@ class DependencyTests(SchedulerTestCase):
         self.assertIn("could not determine pending work", rows[0]["error"])
         self.assertEqual(self.jobs[EXTRACTION].runs, [])
         self.assertEqual([name for name, _ in self.failures], [INGESTION])
+
+
+class FatalErrorTests(SchedulerTestCase):
+    """A FatalJobError (e.g. a Moodle identity mismatch, SEC-010) must fail the
+    job on the first attempt without retrying - retrying would only reproduce
+    it - while still suppressing dependents exactly as an exhausted retry does.
+    These assert the scheduler's actual behaviour, not a class hierarchy."""
+
+    def test_a_fatal_error_is_not_retried(self) -> None:
+        self.jobs[MOODLE_SYNC].outcomes = [FatalJobError("token belongs to someone else")]
+        scheduler = self.make_scheduler()
+        scheduler.startup(one_shot=False)
+        self.drain(scheduler)
+
+        rows = self.rows(MOODLE_SYNC)
+        self.assertEqual([(r["attempt"], r["status"]) for r in rows], [(1, "failed")])
+        self.assertEqual(len(self.runs(MOODLE_SYNC)), 1)  # exactly one attempt
+
+    def test_a_fatal_error_still_fails_the_job_and_notifies_once(self) -> None:
+        self.jobs[MOODLE_SYNC].outcomes = [FatalJobError("token belongs to someone else")]
+        scheduler = self.make_scheduler()
+        scheduler.startup(one_shot=False)
+        self.drain(scheduler)
+
+        self.assertEqual([name for name, _ in self.failures], [MOODLE_SYNC])
+
+    def test_a_fatal_error_blocks_dependent_jobs(self) -> None:
+        self.jobs[MOODLE_SYNC].outcomes = [FatalJobError("token belongs to someone else")]
+        scheduler = self.make_scheduler()
+        scheduler.startup(one_shot=False)
+        self.drain(scheduler)
+
+        for name in (INGESTION, EXTRACTION):
+            self.assertEqual(self.jobs[name].runs, [], name)
+            self.assertEqual(self.jobs[name].has_work_calls, 0, name)
+
+    def test_a_recoverable_error_in_contrast_is_retried(self) -> None:
+        # The companion to the fatal case: an ordinary failure still gets all
+        # three attempts, so the no-retry above is specific to fatal errors.
+        self.jobs[MOODLE_SYNC].outcomes = [RuntimeError("timeout")] * MAX_ATTEMPTS
+        scheduler = self.make_scheduler()
+        scheduler.startup(one_shot=False)
+        self.drain(scheduler)
+
+        self.assertEqual(len(self.runs(MOODLE_SYNC)), MAX_ATTEMPTS)
 
 
 class RetryTests(SchedulerTestCase):

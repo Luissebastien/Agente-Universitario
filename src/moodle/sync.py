@@ -206,9 +206,23 @@ class MoodleSync:
                     if raw_content.get("type") == "file" and raw_content.get("fileurl"):
                         files.append(CourseFile.from_moodle(module.id, raw_content))
 
-        repo.upsert_sections(self._conn, sections)
-        repo.upsert_modules(self._conn, modules)
-        repo.upsert_files(self._conn, files)
+        # One transaction, not three (C5). The three tables are read together
+        # as one picture of a course - and course_sections carries the
+        # high-water mark that decides whether every module and file is still
+        # current. Committing sections first meant an interruption after that
+        # commit left the newest section stamp standing over modules and files
+        # that still held the old one, so the Read Model reported the whole
+        # course as withdrawn and Ingestion stopped offering its files, while
+        # course_has_contents() still saw sections and skipped recovery on the
+        # next incremental cycle. Writing all three atomically removes the
+        # intermediate state entirely: an interruption rolls everything back,
+        # the course keeps its previous consistent contents, and because the
+        # sync run as a whole then fails its checkpoint does not advance, so
+        # the next cycle re-fetches it.
+        with self._conn:
+            repo.upsert_sections(self._conn, sections, commit=False)
+            repo.upsert_modules(self._conn, modules, commit=False)
+            repo.upsert_files(self._conn, files, commit=False)
         return sections
 
     def sync_assignments(self, course_ids: list[int] | None = None) -> list[Assignment]:

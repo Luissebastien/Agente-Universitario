@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from database import scheduler_repository as history
 from database.db import connect
 from moodle.client import MoodleClient
+from moodle.exceptions import MoodleIdentityError
 from notifications.providers import NotificationProvider
 from scheduler.app import build_scheduler
 from scheduler.config import EXTRACTION, INGESTION, MOODLE_SYNC, NOTIFICATIONS
@@ -16,6 +17,7 @@ from scheduler.jobs import (
     TRIGGER_INTERVAL,
     TRIGGER_MANUAL,
     TRIGGER_STARTUP,
+    FatalJobError,
     MoodleSyncJob,
     RunContext,
 )
@@ -70,6 +72,15 @@ class MoodleSyncJobCheckpointTests(unittest.TestCase):
 
         expected = int(datetime.fromisoformat(started).timestamp()) - CHECKPOINT_OVERLAP_SECONDS
         self.assertEqual(self.run_job(TRIGGER_MANUAL), expected)
+
+    def test_a_moodle_identity_mismatch_is_translated_to_a_fatal_job_error(self) -> None:
+        # SEC-010 / C3: the job turns the non-retryable identity error into the
+        # scheduler's own FatalJobError, which is how the no-retry is achieved.
+        with patch("scheduler.jobs.MoodleSync") as sync_cls:
+            sync_cls.return_value.sync_changes.side_effect = MoodleIdentityError(15465, 99999)
+            with self.assertRaises(FatalJobError):
+                MoodleSyncJob(self.conn, MagicMock()).run(
+                    RunContext(TRIGGER_INTERVAL, lambda: False))
 
 
 class ExtractionJobModelLifetimeTests(unittest.TestCase):

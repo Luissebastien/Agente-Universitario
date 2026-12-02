@@ -415,27 +415,35 @@ Para guardarlo en un archivo:
 sudo -u agente-u /opt/agente-u/.venv/bin/python -m scheduler     --config /etc/agente-u/scheduler.toml --weekly-plan > plan.txt
 ```
 
+### El período
+
+El plan cubre **una semana fija de lunes a domingo**, en la zona horaria del
+sistema (`America/Santo_Domingo`). Generado cualquier día de la semana, nombra
+y cubre los mismos siete días, así que dos ejecuciones dentro de la misma
+semana son el mismo plan y el título dice la verdad: `Plan de la semana: lunes
+AAAA-MM-DD a domingo AAAA-MM-DD`. No es una ventana móvil de ocho días.
+
 ### Qué muestra y qué no
 
 | Sección | De dónde sale |
 |---|---|
-| Entregas | Tareas con vencimiento en los próximos 8 días que Moodle confirma **no** entregadas |
+| Entregas de la semana | Tareas con vencimiento dentro de la semana (lunes–domingo) que Moodle confirma **no** entregadas. Una que venció antes hoy, pero esta misma semana, sigue aquí con su fecha |
 | Entregas sin estado confirmado | Vencen esta semana, pero Moodle nunca dijo si se entregaron |
-| Calendario | Eventos del calendario que no repiten una entrega ya listada: cierres de cuestionario, sobre todo |
-| Material nuevo | Material que **Moodle** dice que el profesor publicó o cambió en los últimos 7 días |
+| Pendientes vencidas de semanas anteriores | Tareas que vencieron **antes** del lunes y que Moodle confirma siguen **sin** entregar. Nunca se presenta como pendiente una cuyo estado se desconoce o que ya se entregó. Ordenadas de la más reciente a la más antigua |
+| Calendario | Eventos del calendario, dentro de la semana, que no repiten una entrega ya listada: cierres de cuestionario, sobre todo |
 | Retirado de Moodle | Material que ya no aparece en el curso, mostrado y marcado (A-05) |
 | Calificaciones | Solo las que llevan nota de verdad; un `-` de Moodle significa "sin calificar" y no se lista |
 
 Un curso sin nada en ninguna sección no aparece. Si ningún curso tiene nada, el
 plan lo dice en una línea en lugar de imprimir un documento vacío.
 
-**Dos límites que conviene conocer antes de confiar en una sección:**
+Todo texto que viene de Moodle (nombres de curso, tarea, material, evento y
+calificación) pasa por el mismo saneado que las notificaciones (SEC-004) antes
+de llegar al plan: no puede inyectar saltos de línea, encabezados ni enlaces
+activos que el plan no haya escrito. El contenido académico es dato no
+confiable, también aquí.
 
-*Material nuevo* usa la fecha de Moodle, no la de descarga (DEC-072). El efecto
-secundario es que los recursos de tipo enlace (`url`) **nunca** salen ahí:
-Moodle no da `timemodified` para ellos, así que su fecha de publicación es
-desconocida y el plan no la inventa en ninguna dirección. Un enlace añadido
-esta semana no se reporta. Está en el backlog como **A-08**.
+**Un límite que conviene conocer antes de confiar en una sección:**
 
 *Entregas sin estado confirmado* no es un error: es el sistema diciendo lo que
 no sabe. Si una tarea aparece ahí de forma persistente, compruébala en Moodle a

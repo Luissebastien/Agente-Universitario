@@ -469,9 +469,12 @@ class MoodleIdentityTests(unittest.TestCase):
         self.assertEqual((raised.exception.expected, raised.exception.actual), (15465, 99999))
         self.assertIn("another person", str(raised.exception))
 
-    def test_the_mismatch_is_not_an_api_error_so_nothing_retries_it(self) -> None:
-        # A retry would just ask the same wrong token again. The scheduler
-        # retries MoodleAPIError; this must not be one.
+    def test_the_mismatch_is_not_a_moodle_api_error(self) -> None:
+        # Only a hierarchy fact: MoodleAPIError is retried by the per-item
+        # handling inside sync_changes, and an identity mismatch must not be
+        # swallowed there. The non-retry at the scheduler level is a behaviour,
+        # proven separately in test_scheduler.FatalErrorTests and
+        # test_scheduler_jobs (identity -> FatalJobError), not here.
         self.assertFalse(issubclass(MoodleIdentityError, MoodleAPIError))
         self.assertTrue(issubclass(MoodleIdentityError, MoodleError))
 

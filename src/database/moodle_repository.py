@@ -86,7 +86,9 @@ def upsert_courses(conn: sqlite3.Connection, courses: Iterable[Course]) -> None:
     conn.commit()
 
 
-def upsert_sections(conn: sqlite3.Connection, sections: Iterable[CourseSection]) -> None:
+def upsert_sections(
+    conn: sqlite3.Connection, sections: Iterable[CourseSection], *, commit: bool = True
+) -> None:
     now = _now()
     conn.executemany(
         """
@@ -104,10 +106,13 @@ def upsert_sections(conn: sqlite3.Connection, sections: Iterable[CourseSection])
         """,
         [{**asdict(section), "now": now} for section in sections],
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def upsert_modules(conn: sqlite3.Connection, modules: Iterable[CourseModule]) -> None:
+def upsert_modules(
+    conn: sqlite3.Connection, modules: Iterable[CourseModule], *, commit: bool = True
+) -> None:
     now = _now()
     conn.executemany(
         """
@@ -126,10 +131,13 @@ def upsert_modules(conn: sqlite3.Connection, modules: Iterable[CourseModule]) ->
         """,
         [{**asdict(module), "now": now} for module in modules],
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def upsert_files(conn: sqlite3.Connection, files: Iterable[CourseFile]) -> None:
+def upsert_files(
+    conn: sqlite3.Connection, files: Iterable[CourseFile], *, commit: bool = True
+) -> None:
     now = _now()
     conn.executemany(
         """
@@ -148,7 +156,8 @@ def upsert_files(conn: sqlite3.Connection, files: Iterable[CourseFile]) -> None:
         """,
         [{**asdict(file), "now": now} for file in files],
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def get_courses(conn: sqlite3.Connection) -> list[sqlite3.Row]:

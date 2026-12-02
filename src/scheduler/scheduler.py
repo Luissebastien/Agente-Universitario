@@ -24,6 +24,7 @@ from scheduler.jobs import (
     TRIGGER_INTERVAL,
     TRIGGER_MANUAL,
     TRIGGER_STARTUP,
+    FatalJobError,
     Job,
     RunContext,
 )
@@ -57,9 +58,12 @@ class _QueuedRun:
 
 
 class _AttemptFailed(Exception):
-    def __init__(self, error: str) -> None:
+    def __init__(self, error: str, *, fatal: bool = False) -> None:
         super().__init__(error)
         self.error = error
+        # fatal: the failure will recur on retry, so _execute stops after this
+        # attempt instead of trying again (e.g. a Moodle identity mismatch).
+        self.fatal = fatal
 
 
 class Scheduler:
@@ -308,6 +312,8 @@ class Scheduler:
                     ran = self._attempt(job, item, attempt)
                 except _AttemptFailed as failure:
                     last_error = failure.error
+                    if failure.fatal:
+                        break  # retrying would only reproduce this failure
                     continue
                 return Outcome.SUCCEEDED if ran else Outcome.SKIPPED
             self._report_final_failure(item.job_name, last_error)
@@ -345,6 +351,17 @@ class Scheduler:
         started = self._monotonic()
         try:
             result = job.run(RunContext(trigger=item.trigger, should_stop=lambda: self._stop))
+        except FatalJobError as exc:
+            # A failure the job declares non-retryable (SEC-010 identity
+            # mismatch). Recorded and failed like any other, but the attempt
+            # loop will not try again - and because the job still FAILS,
+            # dependent jobs are suppressed exactly as on an exhausted retry.
+            self._conn.rollback()
+            error = safe_error(exc)
+            history.finish_execution(self._conn, execution_id, history.STATUS_FAILED, self._now_iso(),
+                                     self._monotonic() - started, error=error)
+            logger.error("%s failed and will not be retried: %s", job.name, error)
+            raise _AttemptFailed(error, fatal=True) from None
         except Exception as exc:  # noqa: BLE001 - any job error fails the attempt
             self._conn.rollback()
             error = safe_error(exc)
